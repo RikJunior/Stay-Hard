@@ -1,5 +1,5 @@
 
-name: STAY HARD - Bootstrap and Build
+name: STAY HARD - Android Build
 
 on:
   push:
@@ -7,63 +7,28 @@ on:
       - main
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 concurrency:
   group: stay-hard-build
   cancel-in-progress: false
 
 jobs:
   build:
-    name: Prepare and build Android app
+    name: Build STAY HARD APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Extract Stage 3.1 archive
+      - name: Verify project files
         run: |
           set -e
-
-          test -f Stay-Hard-github-ready.zip
-
-          mkdir -p /tmp/stay-hard-source
-
-          unzip -q Stay-Hard-github-ready.zip \
-            -d /tmp/stay-hard-source
-
-          test -d /tmp/stay-hard-source/Stay-Hard
-
-          rsync -a \
-            --exclude='.github/' \
-            /tmp/stay-hard-source/Stay-Hard/ ./
-
-          rm Stay-Hard-github-ready.zip
-
           test -f settings.gradle.kts
           test -f build.gradle.kts
           test -f app/build.gradle.kts
           test -f gradle/libs.versions.toml
-
-          echo "Project sources extracted successfully."
-
-      - name: Commit extracted project
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email \
-            "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add -A
-
-          if ! git diff --cached --quiet; then
-            git commit -m "Extract STAY HARD Stage 3.1 sources"
-            git push origin HEAD:main
-          fi
+          echo "Project files found."
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -71,64 +36,26 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Locate Android SDK
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-
-          test -d "$ANDROID_HOME"
-
-          SDKMANAGER=$(find \
-            "$ANDROID_HOME/cmdline-tools" \
-            -name sdkmanager \
-            -type f | head -n 1)
-
-          test -n "$SDKMANAGER"
-
-          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Install Android SDK packages
         run: |
-          sdkmanager \
-            "platform-tools" \
+          sdkmanager "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
-
-          sdkmanager --licenses < <(yes)
+          yes | sdkmanager --licenses
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
 
-      - name: Generate Gradle Wrapper
-        run: |
-          gradle wrapper \
-            --gradle-version 8.10.2 \
-            --distribution-type bin
-
-          chmod +x gradlew
-
-      - name: Commit Gradle Wrapper
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email \
-            "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add gradlew gradlew.bat \
-            gradle/wrapper/gradle-wrapper.jar \
-            gradle/wrapper/gradle-wrapper.properties
-
-          if ! git diff --cached --quiet; then
-            git commit -m "Add Gradle Wrapper"
-            git push origin HEAD:main
-          fi
-
       - name: Verify Gradle
-        run: ./gradlew --version
+        run: gradle --version
 
       - name: Run JVM unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: gradle testDebugUnitTest --stacktrace
 
       - name: Upload unit test reports
         if: always()
@@ -139,7 +66,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Build debug APK
-        run: ./gradlew assembleDebug --stacktrace
+        run: gradle assembleDebug --stacktrace
 
       - name: Upload debug APK
         if: success()
