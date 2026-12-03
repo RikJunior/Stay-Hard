@@ -23,7 +23,7 @@ jobs:
         run: |
           mkdir -p /tmp/stay-hard-source
           unzip -q Stay-Hard-github-ready.zip -d /tmp/stay-hard-source
-          cp -a /tmp/stay-hard-source/Stay-Hard/. .
+          rsync -a --exclude='.github/' /tmp/stay-hard-source/Stay-Hard/ ./
           rm Stay-Hard-github-ready.zip
           test -f settings.gradle.kts
           test -f app/build.gradle.kts
