@@ -1,0 +1,77 @@
+
+name: Bootstrap and build STAY HARD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  prepare-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Extract project archive
+        run: |
+          mkdir -p /tmp/stay-hard-source
+          unzip -q Stay-Hard-github-ready.zip -d /tmp/stay-hard-source
+          cp -a /tmp/stay-hard-source/Stay-Hard/. .
+          rm Stay-Hard-github-ready.zip
+          test -f settings.gradle.kts
+          test -f app/build.gradle.kts
+
+      - name: Commit extracted sources
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Extract STAY HARD Stage 3.1 sources"
+          git push origin HEAD:main
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          yes | sdkmanager --licenses
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Generate Gradle Wrapper
+        run: |
+          gradle wrapper --gradle-version 8.10.2 --distribution-type bin
+          chmod +x gradlew
+          git add gradlew gradlew.bat gradle/wrapper/gradle-wrapper.jar
+          git commit -m "Add Gradle Wrapper"
+          git push origin HEAD:main
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Build APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: stay-hard-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+           
