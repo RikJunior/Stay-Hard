@@ -1,0 +1,18 @@
+*.iml
+.gradle/
+build/
+local.properties
+.idea/
+*.apk
+
+# secrets / signing / local config — never commit
+local.properties
+*.jks
+*.keystore
+keystore.properties
+secrets.properties
+.env
+.env.*
+google-services.json
+__pycache__/
+.DS_Store
