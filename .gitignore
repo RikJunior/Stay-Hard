@@ -16,3 +16,6 @@ secrets.properties
 google-services.json
 __pycache__/
 .DS_Store
+
+# the ONE exception: the public, non-secret debug keystore (see docs/DEBUG_KEY.md)
+!app/debug.keystore

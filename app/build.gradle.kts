@@ -14,17 +14,30 @@ android {
         applicationId = "com.stayhard.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.4.0-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        // DEBUG ONLY. A public, non-secret key (see docs/DEBUG_KEY.md) so that every debug APK, wherever it was built,
+        // is signed identically and can be installed over the previous one without losing app data.
+        create("stayhardDebug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("stayhardDebug")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Personal tool: sign release with the debug key so the APK installs directly.
-            signingConfig = signingConfigs.getByName("debug")
+            // Intentionally NO signingConfig: a release must be signed with a private key that is not in this repository.
         }
     }
 
@@ -76,4 +89,11 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.room.testing)
+}
+
+// Guard: the public debug key must never be attached to a release build.
+afterEvaluate {
+    check(android.buildTypes.getByName("release").signingConfig?.name != "stayhardDebug") {
+        "The public debug keystore must never sign the release build type (see docs/DEBUG_KEY.md)"
+    }
 }

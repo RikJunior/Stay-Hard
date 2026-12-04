@@ -1,0 +1,139 @@
+name: Android CI
+
+on:
+  push:
+    branches: [main, stage4-0]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Unit tests, debug APK, androidTest compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/prepare
+        with:
+          upload-wrapper: "true"
+
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: app/build/reports/tests/
+          if-no-files-found: warn
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Verify the APK is signed with the fixed debug key
+        run: |
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -n1)
+          EXPECTED=$(keytool -list -v -keystore app/debug.keystore -storepass android -alias androiddebugkey 2>/dev/null \
+            | awk -F': ' '/SHA256:/{print $2; exit}' | tr -d ': ' | tr 'A-F' 'a-f')
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)
+          ACTUAL=$("$APKSIGNER" verify --print-certs "$APK" \
+            | awk -F': ' '/certificate SHA-256 digest/{print $2; exit}' | tr -d ': ' | tr 'A-F' 'a-f')
+          echo "expected (keystore): $EXPECTED"
+          echo "actual   (APK)     : $ACTUAL"
+          test -n "$EXPECTED" && test "$EXPECTED" = "$ACTUAL"
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: stay-hard-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Compile instrumented tests
+        run: ./gradlew assembleDebugAndroidTest --stacktrace
+
+      - name: Upload Room schemas (commit app/schemas after the first run)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: room-schemas
+          path: app/schemas/
+          if-no-files-found: warn
+
+  instrumented:
+    name: Instrumented tests (API ${{ matrix.api-level }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [26, 34] # 26 = minSdk (oldest SQLite), 34 = current
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/prepare
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # Generates app/schemas/*.json (needed as test assets by MigrationTest) in a separate Gradle run.
+      - name: Generate Room schema
+        run: ./gradlew :app:kspDebugKotlin --stacktrace
+
+      # Picks the best system image that really exists for this API level (never silently skips the API):
+      # google_apis x86_64 -> google_apis x86 -> default x86_64 -> default x86; fails loudly if none is listed.
+      - name: Resolve emulator system image
+        id: image
+        run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort -V | tail -n1)"
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found"
+            exit 1
+          fi
+          LIST=$("$SDKMANAGER" --sdk_root="$ANDROID_HOME" --list 2>/dev/null)
+          for combo in "google_apis x86_64" "google_apis x86" "default x86_64" "default x86"; do
+            set -- $combo
+            if echo "$LIST" | grep -q "system-images;android-${{ matrix.api-level }};$1;$2"; then
+              echo "target=$1" >> "$GITHUB_OUTPUT"
+              echo "arch=$2" >> "$GITHUB_OUTPUT"
+              echo "Using system image: android-${{ matrix.api-level }} $1 $2"
+              exit 0
+            fi
+          done
+          echo "::error::No system image found for API ${{ matrix.api-level }}"
+          exit 1
+
+      - name: Run instrumented tests on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          arch: ${{ steps.image.outputs.arch }}
+          target: ${{ steps.image.outputs.target }}
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          # confirms the booted emulator really is the requested API, then runs connectedDebugAndroidTest (non-zero exit fails the job)
+          script: bash .github/scripts/run-instrumented.sh ${{ matrix.api-level }}
+
+      - name: Verify the instrumented tests really ran and all passed
+        run: python3 .github/scripts/verify_instrumented_results.py 62 ${{ matrix.api-level }}
+
+      - name: Upload instrumented test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: instrumented-test-reports-api${{ matrix.api-level }}
+          path: |
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
+          if-no-files-found: warn

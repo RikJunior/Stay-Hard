@@ -1,0 +1,93 @@
+name: Prepare Android build
+description: JDK 17, Android SDK (sdkmanager), and Gradle. Uses the COMMITTED Gradle Wrapper; generates one only if it is missing.
+
+inputs:
+  upload-wrapper:
+    description: Upload the generated wrapper files as an artifact (only when it had to be generated)
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Set up JDK 17
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: "17"
+
+    # The runner image ships an Android SDK with cmdline-tools; everything else is installed with sdkmanager directly.
+    - name: Install Android SDK packages (sdkmanager)
+      shell: bash
+      run: |
+        SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+        # find sdkmanager wherever the image put it (cmdline-tools/latest, cmdline-tools/<version>, ...); newest wins
+        SDKMANAGER="$(find "$SDK/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort -V | tail -n1)"
+        if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then echo "::error::sdkmanager not found under $SDK/cmdline-tools"; exit 1; fi
+        echo "Using sdkmanager: $SDKMANAGER"
+        # Input comes from a process substitution (not "yes |"): under "bash -eo pipefail" a pipe would fail with SIGPIPE (141)
+        # even after the licenses were accepted. A real sdkmanager failure now fails the step.
+        "$SDKMANAGER" --sdk_root="$SDK" --licenses < <(yes) > /dev/null
+        "$SDKMANAGER" --sdk_root="$SDK" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+        echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+        echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+
+    # All FOUR wrapper files must be committed; if any is missing the wrapper is regenerated (and the run says so loudly).
+    - name: Check committed Gradle Wrapper
+      id: check
+      shell: bash
+      run: |
+        missing=""
+        for f in gradlew gradlew.bat gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties; do
+          [ -f "$f" ] || missing="$missing $f"
+        done
+        if [ -z "$missing" ]; then
+          echo "committed=true" >> "$GITHUB_OUTPUT"
+          echo "Using the committed Gradle Wrapper."
+        else
+          echo "committed=false" >> "$GITHUB_OUTPUT"
+          echo "Gradle Wrapper files missing in repository:$missing"
+        fi
+
+    # With a committed wrapper this action only provides caching and Gradle is taken from the wrapper;
+    # an extra Gradle distribution is installed only to be able to create the wrapper.
+    - name: Set up Gradle
+      uses: gradle/actions/setup-gradle@v4
+      with:
+        gradle-version: ${{ steps.check.outputs.committed == 'true' && 'wrapper' || '8.10.2' }}
+
+    - name: Validate committed Gradle Wrapper
+      if: steps.check.outputs.committed == 'true'
+      uses: gradle/actions/wrapper-validation@v4
+
+    - name: Generate Gradle Wrapper (repository has no complete wrapper)
+      if: steps.check.outputs.committed == 'false'
+      shell: bash
+      run: |
+        gradle wrapper --gradle-version 8.10.2 --distribution-type bin
+        rm -rf wrapper-out && mkdir -p wrapper-out/gradle/wrapper
+        cp gradlew gradlew.bat wrapper-out/
+        cp gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties wrapper-out/gradle/wrapper/
+        echo "Staged wrapper files:"; find wrapper-out -type f | sort
+        test "$(find wrapper-out -type f | wc -l)" -eq 4
+        echo "::warning title=Gradle Wrapper was generated in CI::Download artifact gradle-wrapper-files and commit all 4 files to the branch (gradlew, gradlew.bat, gradle/wrapper/gradle-wrapper.jar, gradle/wrapper/gradle-wrapper.properties); then CI uses the committed wrapper."
+        {
+          echo "### Gradle Wrapper was generated in CI"
+          echo "Download artifact \`gradle-wrapper-files\` and commit all four files (paths are already correct: unzip at the repository root). Later runs then use the committed wrapper and validate it."
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload generated wrapper files (commit them to the repository)
+      if: steps.check.outputs.committed == 'false' && inputs.upload-wrapper == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: gradle-wrapper-files
+        path: wrapper-out/
+        if-no-files-found: error
+
+    - name: Make wrapper executable and pin-check the Gradle version
+      shell: bash
+      run: |
+        chmod +x gradlew
+        grep -q 'gradle-8.10.2-bin.zip' gradle/wrapper/gradle-wrapper.properties \
+          || { echo "::error::gradle-wrapper.properties does not pin Gradle 8.10.2"; exit 1; }
+        ./gradlew --version
+        echo "wrapper jar sha256: $(sha256sum gradle/wrapper/gradle-wrapper.jar | cut -d' ' -f1)"

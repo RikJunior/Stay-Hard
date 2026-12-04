@@ -245,15 +245,15 @@ class BackupEngineTest {
     }
 
     @Test fun wrongSystemClockNeverRewritesStoredStamps() {
-        val d = Device(946_684_800_000L, floor = HybridClock.BUILD_FLOOR_MILLIS) // clock reset to year 2000
+        val dev = Device(946_684_800_000L, floor = HybridClock.BUILD_FLOOR_MILLIS) // clock reset to year 2000
         runBlocking {
-            d.db.habitDao().insertHabit(habit()); d.db.habitDao().insertRevision(canonRev("h1", d(2026, 12, 1), "Run"))
-            d.db.habitDao().insertEntry(canonEntry("h1", day, 1.0, updatedAt = HybridClock.BUILD_FLOOR_MILLIS + 5_000L))
-            assertTrue(d.engine.maintainTimestamps().isEmpty())
-            assertEquals(HybridClock.BUILD_FLOOR_MILLIS + 5_000L, d.db.habitDao().entry("h1", day)!!.updatedAt)
+            dev.db.habitDao().insertHabit(habit()); dev.db.habitDao().insertRevision(canonRev("h1", d(2026, 12, 1), "Run"))
+            dev.db.habitDao().insertEntry(canonEntry("h1", day, 1.0, updatedAt = HybridClock.BUILD_FLOOR_MILLIS + 5_000L))
+            assertTrue(dev.engine.maintainTimestamps().isEmpty())
+            assertEquals(HybridClock.BUILD_FLOOR_MILLIS + 5_000L, dev.db.habitDao().entry("h1", day)!!.updatedAt)
         }
-        assertTrue(d.clock.now() > HybridClock.BUILD_FLOOR_MILLIS + 5_000L) // new stamps still sort after stored ones
-        d.db.close()
+        assertTrue(dev.clock.now() > HybridClock.BUILD_FLOOR_MILLIS + 5_000L) // new stamps still sort after stored ones
+        dev.db.close()
     }
 
     // ---------------------------------------------------------------- M1: deterministic ids, no name/date merging

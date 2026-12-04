@@ -15,3 +15,6 @@ If the repository has no Gradle Wrapper yet, the first run generates it and uplo
 
 ## Security
 No secrets are stored in this repository. OAuth client secrets (e.g. Strava) must NEVER be placed in the app or its APK — an APK can be decompiled. Use PKCE or a small server-side token exchange when that integration is built.
+
+## Debug signing key
+Debug APKs are signed with the public, non-secret `app/debug.keystore` so updates install over each other without losing data. It is for debug builds only and is blocked from the release build. Details and limits: `docs/DEBUG_KEY.md`.
